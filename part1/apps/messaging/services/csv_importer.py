@@ -31,6 +31,7 @@ class ImportReport:
     created: int = 0
     discarded: int = 0
     errors: list[DiscardedRow] = field(default_factory=list)
+    created_phones: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -159,6 +160,7 @@ def import_contacts_from_csv(source: str | Path | IO[str] | IO[bytes]) -> Import
             with transaction.atomic():
                 Contact.objects.bulk_create(to_create)
             report.created = len(to_create)
+            report.created_phones = [c.phone for c in to_create]
         except IntegrityError:
             # Fallback per-row if concurrent insert occurred
             for contact in to_create:
@@ -166,6 +168,7 @@ def import_contacts_from_csv(source: str | Path | IO[str] | IO[bytes]) -> Import
                     with transaction.atomic():
                         contact.save()
                     report.created += 1
+                    report.created_phones.append(contact.phone)
                 except IntegrityError:
                     report.discarded += 1
                     report.errors.append(
