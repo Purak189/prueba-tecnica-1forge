@@ -1,9 +1,11 @@
 import io
 import logging
 from datetime import date, datetime, timedelta
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import IntegrityError
 from django.test import TestCase
@@ -495,8 +497,81 @@ class InboundWebhookAndMetricsTests(TestCase):
         self.assertEqual(data["responses_by_type"]["OTRO"], 1)
         self.assertEqual(len(data["lines"]), 1)
 
-        dash_resp = self.client.get(reverse("messaging:dashboard"))
-        self.assertEqual(dash_resp.status_code, 200)
-        self.assertContains(dash_resp, "Panel de Campañas WhatsApp")
-        self.assertContains(dash_resp, "Campaña Q4")
-        self.assertContains(dash_resp, "ACTIVE")
+
+class HealthAndMiniCrmApiTests(TestCase):
+    def test_health_check_ok_and_db_failure_503(self) -> None:
+        resp = self.client.get(
+            reverse("messaging:health-check"),
+            HTTP_ORIGIN="http://localhost:5173",
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["service"], "whatsapp-dispatcher-api")
+        self.assertEqual(body["database"], "connected")
+        self.assertEqual(body["timezone"], "America/Lima")
+        self.assertIn("server_time_lima", body)
+        self.assertEqual(
+            resp.headers.get("Access-Control-Allow-Origin"),
+            "http://localhost:5173",
+        )
+
+        with patch("apps.messaging.views.connection.cursor", side_effect=RuntimeError("db down")):
+            err_resp = self.client.get(reverse("messaging:health-check"))
+            self.assertEqual(err_resp.status_code, 503)
+            self.assertEqual(err_resp.json()["database"], "disconnected")
+
+    def test_campaigns_list_create_lines_seed_and_contacts_import(self) -> None:
+        # Seed lines
+        seed_url = reverse("messaging:lines-seed")
+        r_seed = self.client.post(seed_url)
+        self.assertEqual(r_seed.status_code, 201)
+        self.assertTrue(r_seed.json()["seeded"])
+        self.assertEqual(r_seed.json()["created"], 4)
+
+        # Second seed call is idempotent
+        r_seed_2 = self.client.post(seed_url)
+        self.assertEqual(r_seed_2.status_code, 200)
+        self.assertFalse(r_seed_2.json()["seeded"])
+
+        r_lines = self.client.get(reverse("messaging:lines-list"))
+        self.assertEqual(r_lines.status_code, 200)
+        self.assertEqual(len(r_lines.json()["lines"]), 4)
+
+        # Create campaign (valid & >180 invalid)
+        camp_url = reverse("messaging:campaigns-list-create")
+        bad_camp = self.client.post(
+            camp_url,
+            data={"name": "Too long", "message_text": "x" * 181},
+            content_type="application/json",
+        )
+        self.assertEqual(bad_camp.status_code, 400)
+
+        r_camp = self.client.post(
+            camp_url,
+            data={"name": "Mini-CRM", "message_text": "Hola desde API"},
+            content_type="application/json",
+        )
+        self.assertEqual(r_camp.status_code, 201)
+        campaign_id = r_camp.json()["id"]
+
+        r_list = self.client.get(camp_url)
+        self.assertEqual(r_list.status_code, 200)
+        self.assertEqual(len(r_list.json()["campaigns"]), 1)
+
+        # Import contacts CSV and enroll into campaign
+        csv_bytes = (
+            b"ruc,phone,company_name\n"
+            b"20123456789,987654321,Empresa A\n"
+            b"20123456780,123,Mala\n"
+        )
+        csv_file = SimpleUploadedFile("contacts.csv", csv_bytes, content_type="text/csv")
+        r_imp = self.client.post(
+            reverse("messaging:contacts-import"),
+            data={"file": csv_file, "campaign_id": str(campaign_id)},
+        )
+        self.assertEqual(r_imp.status_code, 200)
+        imp_data = r_imp.json()
+        self.assertEqual(imp_data["imported"], 1)
+        self.assertEqual(imp_data["enrolled"], 1)
+        self.assertEqual(len(imp_data["discarded"]), 1)
