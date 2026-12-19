@@ -2,14 +2,16 @@ import json
 from datetime import datetime, timezone as dt_timezone
 
 from django.http import JsonResponse
+from django.shortcuts import render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from apps.messaging.models import Campaign
 from apps.messaging.services.dispatcher import dispatch_campaign
 from apps.messaging.services.inbound_classifier import process_inbound_webhook
+from apps.messaging.services.metrics import build_campaign_metrics, get_lines_status
 
 
 def _parse_timestamp(raw_ts) -> datetime:
@@ -68,3 +70,24 @@ def inbound_webhook_view(request) -> JsonResponse:
         return JsonResponse({"detail": str(exc)}, status=400)
 
     return JsonResponse(result.to_dict(), status=200)
+
+
+@require_GET
+def campaign_metrics_view(request, campaign_id: int) -> JsonResponse:
+    """Return JSON metrics for a campaign and current WhatsApp line statuses."""
+    campaign = Campaign.objects.filter(pk=campaign_id).first()
+    if campaign is None:
+        return JsonResponse({"detail": "Campaign not found."}, status=404)
+
+    return JsonResponse(build_campaign_metrics(campaign), status=200)
+
+
+@require_GET
+def dashboard_view(request):
+    """Render live MTV dashboard showing WhatsApp lines and campaign metrics."""
+    campaigns = Campaign.objects.order_by("-created_at", "id")
+    context = {
+        "lines": get_lines_status(),
+        "campaign_metrics": [build_campaign_metrics(c) for c in campaigns],
+    }
+    return render(request, "messaging/dashboard.html", context)

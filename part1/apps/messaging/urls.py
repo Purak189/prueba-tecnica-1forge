@@ -1,6 +1,11 @@
 from django.urls import path
 
-from .views import dispatch_campaign_view, inbound_webhook_view
+from .views import (
+    campaign_metrics_view,
+    dashboard_view,
+    dispatch_campaign_view,
+    inbound_webhook_view,
+)
 
 app_name = "messaging"
 
@@ -14,5 +19,15 @@ urlpatterns = [
         "webhook/inbound",
         inbound_webhook_view,
         name="inbound-webhook",
+    ),
+    path(
+        "campaigns/<int:campaign_id>/metrics",
+        campaign_metrics_view,
+        name="campaign-metrics",
+    ),
+    path(
+        "dashboard/",
+        dashboard_view,
+        name="dashboard",
     ),
 ]
