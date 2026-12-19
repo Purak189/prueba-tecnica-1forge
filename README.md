@@ -1,6 +1,8 @@
 # Servicio Resiliente de Campañas de WhatsApp (Parte 1)
 
-Servicio backend en **Django 5.x** para el envío resiliente de campañas outbound de WhatsApp, gestión de cupos diarios en hora Lima (`America/Lima`), circuit breakers por línea, ingesta idempotente de webhooks entrantes, métricas por campaña y panel web MTV.
+API REST pura en **Django 5.x** para el envío resiliente de campañas outbound de WhatsApp, gestión de cupos diarios en hora Lima (`America/Lima`), circuit breakers por línea, ingesta idempotente de webhooks entrantes y métricas por campaña.
+
+> **Bonus (Frontend desacoplado):** El panel web en **React + Tailwind** se encuentra separado en la carpeta `part1-bonus/`.
 
 ---
 
@@ -11,11 +13,14 @@ Desde la raíz del repositorio:
 ```bash
 docker compose up --build
 ```
-El contenedor ejecuta automáticamente `python manage.py migrate --noinput` y expone la aplicación en `http://localhost:8000`:
-- Panel web MTV: `GET http://localhost:8000/dashboard/`
-- Despacho de campaña: `POST http://localhost:8000/api/campaigns/<id>/dispatch/`
-- Webhook entrante: `POST http://localhost:8000/webhook/inbound`
-- Métricas por campaña: `GET http://localhost:8000/campaigns/<id>/metrics`
+El contenedor ejecuta automáticamente `python manage.py migrate --noinput` y expone la API en `http://localhost:8000`:
+- **Health Check:** `GET http://localhost:8000/` (verifica conexión real a BD y retorna hora Lima)
+- **Campañas:** `GET /api/campaigns/` y `POST /api/campaigns/`
+- **Importar CSV:** `POST /api/contacts/import/` (`multipart/form-data` con `file` y `campaign_id` opcional)
+- **Despacho de campaña:** `POST /api/campaigns/<id>/dispatch/`
+- **Métricas por campaña:** `GET /campaigns/<id>/metrics`
+- **Pool de líneas:** `GET /api/lines/` y `POST /api/lines/seed/`
+- **Webhook entrante:** `POST /webhook/inbound`
 
 ### En local
 ```powershell
@@ -37,7 +42,7 @@ cd part1
 
 ## 2. Decisiones de arquitectura
 
-Se adoptó **Django MTV (Model-Template-View)** complementado con una capa explícita de **servicios de dominio (`services/`)** y **adaptadores de proveedor (`providers/`)**:
+Se adoptó una arquitectura **Django REST desacoplada** con capa explícita de **servicios de dominio (`services/`)**, **adaptadores de proveedor (`providers/`)** y **CORS (`django-cors-headers`)** configurado por `.env` para el frontend en `part1-bonus/`:
 
 - **Modelos (`apps/messaging/models.py`)**: encapsulan el estado persistente e invariantes críticas a nivel de base de datos (`UniqueConstraint` por campaña/contacto, `message_id` único en `InboundMessage`, validación de 180 caracteres en `Campaign`).
 - **Servicios (`apps/messaging/services/`)**: concentran la lógica de negocio pura (`csv_importer.py`, `dispatcher.py`, `inbound_classifier.py`, `metrics.py`), manteniéndola desacoplada de HTTP/CLI para reutilizarla idénticamente desde endpoints, management commands y tests.
@@ -64,10 +69,10 @@ El procesamiento de `AUTO_REPLY` **nunca** encola ni dispara mensajes salientes,
 ## 4. Reporte de cobertura (`pytest --cov`)
 
 Resultado obtenido ejecutando `pytest --cov` sobre `apps.messaging` y `config.logging_filters`:
-- **Cobertura total:** **93%** (`877` sentencias, `65` sin cubrir, `18` pruebas pasando en `2.24s`).
+- **Cobertura total:** **93%** (`990` sentencias, `71` sin cubrir, `20` pruebas pasando en `2.31s`).
 - **Qué se decidió no cubrir en esta etapa:**
-  - Ramas defensivas de fallback ante `IntegrityError` concurrente o archivos `Path`/binarios en `csv_importer.py` (78%).
-  - Ramas de error de parsing JSON/timestamp inválido en `views.py` (83%) y ejecución CLI sin `--campaign-id` en `dispatch_campaigns.py` (81%).
+  - Ramas defensivas de fallback ante `IntegrityError` concurrente o archivos `Path`/binarios en `csv_importer.py` (82%).
+  - Ramas de error de parsing JSON/timestamp inválido en `views.py` (85%) y ejecución CLI sin `--campaign-id` en `dispatch_campaigns.py` (81%).
   - Métodos `__str__` de modelos y ramas secundarias de formatos no estándar en `logging_filters.py` (78%).
 
 ---
