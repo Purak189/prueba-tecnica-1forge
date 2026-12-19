@@ -352,3 +352,151 @@ class CommandAndEndpointTests(TestCase):
         out = io.StringIO()
         call_command("dispatch_campaigns", campaign_id=campaign.id, stdout=out)
         self.assertIn(f"Campaign {campaign.id}: sent=0 failed=0 pending=0", out.getvalue())
+
+
+class InboundWebhookAndMetricsTests(TestCase):
+    def setUp(self) -> None:
+        self.line = WhatsAppLine.objects.create(name="L1")
+        self.contact = Contact.objects.create(
+            ruc="20123456789",
+            phone="51987654321",
+            company_name="Acme SAC",
+        )
+        self.campaign = Campaign.objects.create(name="Campaña Q4", message_text="Hola")
+        self.sent_at = datetime(2026, 12, 19, 14, 0, 0, tzinfo=LIMA_TZ)
+        CampaignDelivery.objects.create(
+            campaign=self.campaign,
+            contact=self.contact,
+            line=self.line,
+            status=CampaignDelivery.Status.SENT,
+            provider_message_id="wamid.sent.1",
+            sent_at=self.sent_at,
+        )
+
+    def test_webhook_idempotency_and_opt_out_suppression(self) -> None:
+        url = reverse("messaging:inbound-webhook")
+        payload = {
+            "message_id": "inb-001",
+            "line": "L1",
+            "from": "+51 987 654 321",
+            "body": "Por favor dar de baja, no me escriban",
+            "timestamp": (self.sent_at + timedelta(minutes=2)).isoformat(),
+        }
+        r1 = self.client.post(url, data=payload, content_type="application/json")
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()["classification"], InboundMessage.Classification.OPT_OUT)
+        self.assertFalse(r1.json()["duplicate"])
+
+        # Duplicate webhook with same message_id returns 200 without duplicating
+        r2 = self.client.post(url, data=payload, content_type="application/json")
+        self.assertEqual(r2.status_code, 200)
+        self.assertTrue(r2.json()["duplicate"])
+        self.assertEqual(InboundMessage.objects.filter(message_id="inb-001").count(), 1)
+
+        self.contact.refresh_from_db()
+        self.assertEqual(self.contact.status, Contact.Status.OPTED_OUT)
+
+        # Future campaign skips OPTED_OUT contacts permanently
+        campaign2 = Campaign.objects.create(name="Campaña 2", message_text="Nueva")
+        report = dispatch_campaign(campaign2, provider=MockProvider())
+        self.assertEqual(report.sent, 0)
+        self.assertEqual(CampaignDelivery.objects.filter(campaign=campaign2).count(), 0)
+
+    def test_auto_reply_detection_by_time_and_pattern_without_reply_loop(self) -> None:
+        url = reverse("messaging:inbound-webhook")
+
+        # (a) Reply within < 10 seconds -> AUTO_REPLY
+        fast_payload = {
+            "message_id": "inb-fast",
+            "line": "L1",
+            "from": "51987654321",
+            "body": "Hola",
+            "timestamp": (self.sent_at + timedelta(seconds=5)).isoformat(),
+        }
+        r_fast = self.client.post(url, data=fast_payload, content_type="application/json")
+        self.assertEqual(r_fast.status_code, 200)
+        self.assertEqual(
+            r_fast.json()["classification"], InboundMessage.Classification.AUTO_REPLY
+        )
+
+        # (b) Typical auto-reply pattern after > 10s -> AUTO_REPLY
+        pattern_payload = {
+            "message_id": "inb-pattern",
+            "line": "L1",
+            "from": "51987654321",
+            "body": "Gracias por escribir, nuestro horario de atención es de 9 a 6.",
+            "timestamp": (self.sent_at + timedelta(minutes=5)).isoformat(),
+        }
+        r_pattern = self.client.post(
+            url, data=pattern_payload, content_type="application/json"
+        )
+        self.assertEqual(r_pattern.status_code, 200)
+        self.assertEqual(
+            r_pattern.json()["classification"], InboundMessage.Classification.AUTO_REPLY
+        )
+        # No outbound reply deliveries were created by inbound processing
+        self.assertEqual(CampaignDelivery.objects.count(), 1)
+
+    def test_interesado_otro_metrics_and_dashboard(self) -> None:
+        url = reverse("messaging:inbound-webhook")
+        r_int = self.client.post(
+            url,
+            data={
+                "message_id": "inb-int",
+                "line": "L1",
+                "from": "51987654321",
+                "body": "Sí, me interesa recibir cotización",
+                "timestamp": (self.sent_at + timedelta(minutes=3)).isoformat(),
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(
+            r_int.json()["classification"], InboundMessage.Classification.INTERESADO
+        )
+
+        r_other = self.client.post(
+            url,
+            data={
+                "message_id": "inb-other",
+                "line": "L1",
+                "from": "51987654321",
+                "body": "Ok recibido",
+                "timestamp": (self.sent_at + timedelta(minutes=4)).isoformat(),
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(
+            r_other.json()["classification"], InboundMessage.Classification.OTRO
+        )
+
+        # Failed delivery for metrics aggregation
+        bad_contact = Contact.objects.create(
+            ruc="20999999999",
+            phone="51999999000",
+            company_name="No LID SAC",
+            status=Contact.Status.INVALID_NO_LID,
+        )
+        CampaignDelivery.objects.create(
+            campaign=self.campaign,
+            contact=bad_contact,
+            line=self.line,
+            status=CampaignDelivery.Status.FAILED,
+            failure_reason="No LID for user",
+        )
+
+        metrics_resp = self.client.get(
+            reverse("messaging:campaign-metrics", args=[self.campaign.id])
+        )
+        self.assertEqual(metrics_resp.status_code, 200)
+        data = metrics_resp.json()
+        self.assertEqual(data["sent"], 1)
+        self.assertEqual(data["failed_by_reason"], {"No LID for user": 1})
+        self.assertEqual(data["responses_by_type"]["INTERESADO"], 1)
+        self.assertEqual(data["responses_by_type"]["OTRO"], 1)
+        self.assertEqual(len(data["lines"]), 1)
+
+        dash_resp = self.client.get(reverse("messaging:dashboard"))
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertContains(dash_resp, "Panel de Campañas WhatsApp")
+        self.assertContains(dash_resp, "Campaña Q4")
+        self.assertContains(dash_resp, "ACTIVE")
