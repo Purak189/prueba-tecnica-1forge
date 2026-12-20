@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db.models import Count
 
 from apps.messaging.models import (
@@ -15,6 +16,10 @@ def get_lines_status() -> list[dict]:
             "name": line.name,
             "state": line.state,
             "sent_today": line.sent_today,
+            "daily_max": settings.DAILY_MAX_PER_LINE,
+            "last_sent_at": (
+                line.last_sent_at.isoformat() if line.last_sent_at else None
+            ),
             "restricted_until": (
                 line.restricted_until.isoformat() if line.restricted_until else None
             ),
