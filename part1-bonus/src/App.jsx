@@ -479,12 +479,19 @@ export default function App() {
                 3. Control de Despacho y Métricas en Vivo
               </h2>
               {dispatchSummary && (
-                <p className="text-xs text-slate-500 mt-1">
-                  Último ciclo: enviados{" "}
-                  <strong>{dispatchSummary.sent}</strong>, fallidos{" "}
-                  <strong>{dispatchSummary.failed}</strong>, pendientes{" "}
-                  <strong>{dispatchSummary.pending}</strong>
-                </p>
+                <div className="mt-1 space-y-0.5">
+                  <p className="text-xs text-slate-500">
+                    Último ciclo: enviados{" "}
+                    <strong>{dispatchSummary.sent}</strong>, fallidos{" "}
+                    <strong>{dispatchSummary.failed}</strong>, pendientes{" "}
+                    <strong>{dispatchSummary.pending}</strong>
+                  </p>
+                  {dispatchSummary.message && (
+                    <p className="text-xs font-medium text-amber-700">
+                      {dispatchSummary.message}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
 

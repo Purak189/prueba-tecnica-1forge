@@ -30,6 +30,7 @@ class DispatchReport:
     pending: int = 0
     restricted_lines: int = 0
     connection_errors: int = 0
+    message: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -39,6 +40,7 @@ class DispatchReport:
             "pending": self.pending,
             "restricted_lines": self.restricted_lines,
             "connection_errors": self.connection_errors,
+            "message": self.message,
         }
 
 
@@ -275,4 +277,43 @@ def dispatch_campaign(
         campaign=campaign,
         status=CampaignDelivery.Status.PENDING,
     ).count()
+
+    if report.pending > 0 and report.sent == 0 and report.failed == 0:
+        report.message = _explain_no_eligible_line(
+            now_fn(), max_per_line, min_interval, skipped_line_ids
+        )
+    elif report.pending > 0:
+        report.message = (
+            f"Ciclo completado parcialmente ({report.pending} pendientes por cupo o intervalo mínimo)."
+        )
+    else:
+        report.message = "Todos los contactos elegibles fueron procesados."
+
     return report
+
+
+def _explain_no_eligible_line(
+    now_utc: datetime,
+    daily_max: int,
+    min_interval_seconds: int,
+    skipped_line_ids: set[int],
+) -> str:
+    active_lines = list(
+        WhatsAppLine.objects.filter(state=WhatsAppLine.State.ACTIVE).exclude(
+            id__in=skipped_line_ids
+        )
+    )
+    if not active_lines:
+        return "No hay líneas ACTIVE disponibles. Inicializa líneas o espera a que expire una restricción."
+
+    under_quota = [line for line in active_lines if line.sent_today < daily_max]
+    if not under_quota:
+        return f"Todas las líneas activas alcanzaron el cupo diario ({daily_max} envíos)."
+
+    waits = [
+        max(0, int(min_interval_seconds - (now_utc - line.last_sent_at).total_seconds()))
+        for line in under_quota
+        if line.last_sent_at is not None
+    ]
+    min_wait = min(waits) if waits else min_interval_seconds
+    return f"Líneas en cooldown (MIN_INTERVAL={min_interval_seconds}s). Próxima línea disponible en ~{min_wait}s."
