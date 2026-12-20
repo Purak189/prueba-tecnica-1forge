@@ -575,3 +575,11 @@ class HealthAndMiniCrmApiTests(TestCase):
         self.assertEqual(imp_data["imported"], 1)
         self.assertEqual(imp_data["enrolled"], 1)
         self.assertEqual(len(imp_data["discarded"]), 1)
+
+        # Line messages endpoint and per-line auto_reply_rate
+        line_msgs = self.client.get(
+            reverse("messaging:line-messages", args=["Linea-01"])
+        )
+        self.assertEqual(line_msgs.status_code, 200)
+        self.assertIn("outbound", line_msgs.json())
+        self.assertIn("inbound", line_msgs.json())

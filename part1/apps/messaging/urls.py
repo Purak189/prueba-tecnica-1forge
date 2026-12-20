@@ -7,6 +7,7 @@ from .views import (
     dispatch_campaign_view,
     health_check_view,
     inbound_webhook_view,
+    line_messages_view,
     lines_list_view,
     lines_seed_view,
 )
@@ -28,6 +29,7 @@ urlpatterns = [
     ),
     path("api/lines/", lines_list_view, name="lines-list"),
     path("api/lines/seed/", lines_seed_view, name="lines-seed"),
+    path("api/lines/<str:line_name>/messages/", line_messages_view, name="line-messages"),
     path(
         "campaigns/<int:campaign_id>/metrics",
         campaign_metrics_view,

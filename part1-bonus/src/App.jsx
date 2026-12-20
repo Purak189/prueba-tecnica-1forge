@@ -69,6 +69,12 @@ export default function App() {
 
   const [dispatching, setDispatching] = useState(false);
   const [dispatchSummary, setDispatchSummary] = useState(null);
+  const [autoDispatch, setAutoDispatch] = useState(false);
+  const [tickOffset, setTickOffset] = useState(0);
+
+  const [selectedLineName, setSelectedLineName] = useState("");
+  const [lineMessages, setLineMessages] = useState(null);
+  const [loadingLineMsgs, setLoadingLineMsgs] = useState(false);
 
   const [simPhone, setSimPhone] = useState("51987654321");
   const [simLine, setSimLine] = useState("Linea-01");
@@ -131,6 +137,32 @@ export default function App() {
     }
   }, [selectedCampaignId, loadMetrics]);
 
+  useEffect(() => {
+    setTickOffset(0);
+    const id = setInterval(() => {
+      setTickOffset((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [lines]);
+
+  const handleViewLineMessages = async (lineName) => {
+    if (selectedLineName === lineName) {
+      setSelectedLineName("");
+      setLineMessages(null);
+      return;
+    }
+    setSelectedLineName(lineName);
+    setLoadingLineMsgs(true);
+    try {
+      const data = await api.getLineMessages(lineName);
+      setLineMessages(data);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setLoadingLineMsgs(false);
+    }
+  };
+
   const handleSeedLines = async () => {
     setErrorMsg("");
     try {
@@ -192,20 +224,39 @@ export default function App() {
     }
   };
 
-  const handleDispatch = async () => {
-    if (!selectedCampaignId) return;
+  const handleDispatch = useCallback(async () => {
+    if (!selectedCampaignId || dispatching) return;
     setDispatching(true);
     setErrorMsg("");
     try {
       const res = await api.dispatchCampaign(selectedCampaignId);
       setDispatchSummary(res);
       await loadMetrics(selectedCampaignId);
+      if (selectedLineName) {
+        const msgData = await api.getLineMessages(selectedLineName);
+        setLineMessages(msgData);
+      }
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
       setDispatching(false);
     }
-  };
+  }, [selectedCampaignId, dispatching, loadMetrics, selectedLineName]);
+
+  useEffect(() => {
+    if (!autoDispatch || !selectedCampaignId || !metrics?.pending || dispatching) {
+      return;
+    }
+    const hasReadyLine = lines.some(
+      (l) =>
+        l.state === "ACTIVE" &&
+        l.sent_today < (l.daily_max || 20) &&
+        Math.max(0, (l.cooldown_remaining_seconds || 0) - tickOffset) === 0
+    );
+    if (hasReadyLine) {
+      handleDispatch();
+    }
+  }, [autoDispatch, selectedCampaignId, metrics, lines, tickOffset, dispatching, handleDispatch]);
 
   const handleSimulateInbound = async (e) => {
     e.preventDefault();
@@ -495,7 +546,16 @@ export default function App() {
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoDispatch}
+                  onChange={(e) => setAutoDispatch(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                Auto-despacho al vencer cooldown
+              </label>
               <button
                 type="button"
                 onClick={() => selectedCampaignId && loadMetrics(selectedCampaignId)}
@@ -581,14 +641,23 @@ export default function App() {
                   <th className="px-4 py-3 text-left">Línea</th>
                   <th className="px-4 py-3 text-left">Estado</th>
                   <th className="px-4 py-3 text-left">Uso diario</th>
+                  <th className="px-4 py-3 text-left">Cooldown</th>
+                  <th className="px-4 py-3 text-left">Actividad &amp; % Auto-Reply</th>
                   <th className="px-4 py-3 text-left">Último envío</th>
                   <th className="px-4 py-3 text-left">Restringida hasta</th>
+                  <th className="px-4 py-3 text-right">Detalle</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {lines.map((line) => {
                   const max = line.daily_max || 20;
                   const pct = Math.min(100, Math.round((line.sent_today / max) * 100));
+                  const rem = Math.max(
+                    0,
+                    (line.cooldown_remaining_seconds || 0) - tickOffset
+                  );
+                  const mins = String(Math.floor(rem / 60)).padStart(2, "0");
+                  const secs = String(rem % 60).padStart(2, "0");
                   return (
                     <tr key={line.name} className="hover:bg-slate-50/60">
                       <td className="px-4 py-3 font-medium text-slate-900">
@@ -603,7 +672,7 @@ export default function App() {
                           {line.state}
                         </span>
                       </td>
-                      <td className="px-4 py-3 w-52">
+                      <td className="px-4 py-3 w-44">
                         <div className="flex items-center gap-2">
                           <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
                             <div
@@ -616,11 +685,42 @@ export default function App() {
                           </span>
                         </div>
                       </td>
+                      <td className="px-4 py-3 text-xs">
+                        {line.state !== "ACTIVE" ? (
+                          <span className="text-slate-400">—</span>
+                        ) : rem === 0 ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">
+                            Disponible
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-mono font-semibold">
+                            {mins}:{secs}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        <span className="font-medium text-slate-800">
+                          {line.total_sent ?? 0} env
+                        </span>{" "}
+                        &middot; {line.total_inbound ?? 0} rec{" "}
+                        <span className="text-indigo-700 font-semibold">
+                          ({line.auto_reply_rate ?? 0}% AUTO)
+                        </span>
+                      </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         {formatDateTime(line.last_sent_at)}
                       </td>
                       <td className="px-4 py-3 text-xs text-amber-700">
                         {formatDateTime(line.restricted_until)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleViewLineMessages(line.name)}
+                          className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                        >
+                          {selectedLineName === line.name ? "Ocultar" : "Ver mensajes"}
+                        </button>
                       </td>
                     </tr>
                   );
@@ -628,7 +728,7 @@ export default function App() {
                 {lines.length === 0 && (
                   <tr>
                     <td
-                      colSpan={5}
+                      colSpan={8}
                       className="px-4 py-6 text-center text-sm text-slate-500"
                     >
                       No hay líneas registradas. Usa &ldquo;Inicializar líneas de prueba&rdquo; arriba.
@@ -638,6 +738,81 @@ export default function App() {
               </tbody>
             </table>
           </div>
+
+          {selectedLineName && (
+            <div className="border border-slate-200 rounded-xl bg-slate-50/70 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-800">
+                  Historial de mensajes — {selectedLineName}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedLineName("");
+                    setLineMessages(null);
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+              {loadingLineMsgs ? (
+                <p className="text-xs text-slate-500">Cargando mensajes...</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+                    <p className="font-semibold text-slate-700">
+                      Enviados ({lineMessages?.outbound?.length || 0})
+                    </p>
+                    <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                      {(lineMessages?.outbound || []).map((o) => (
+                        <div key={o.id} className="py-1.5 flex items-center justify-between gap-2">
+                          <div>
+                            <span className="font-mono text-slate-800">{o.to}</span>{" "}
+                            <span className="text-slate-400">({o.campaign_name})</span>
+                          </div>
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-semibold ${
+                              o.status === "SENT"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-rose-50 text-rose-700"
+                            }`}
+                          >
+                            {o.status}
+                          </span>
+                        </div>
+                      ))}
+                      {(lineMessages?.outbound?.length || 0) === 0 && (
+                        <p className="text-slate-400 py-2">Sin envíos registrados.</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+                    <p className="font-semibold text-slate-700">
+                      Recibidos ({lineMessages?.inbound?.length || 0})
+                    </p>
+                    <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                      {(lineMessages?.inbound || []).map((m) => (
+                        <div key={m.id} className="py-1.5 space-y-0.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-slate-800">{m.from}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">
+                              {m.classification}
+                            </span>
+                          </div>
+                          <p className="text-slate-600 truncate">{m.body}</p>
+                        </div>
+                      ))}
+                      {(lineMessages?.inbound?.length || 0) === 0 && (
+                        <p className="text-slate-400 py-2">Sin mensajes recibidos.</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Inbound Webhook Simulator */}

@@ -20,6 +20,8 @@ export const api = {
   getHealth: () => request("/"),
   getLines: () => request("/api/lines/"),
   seedLines: () => request("/api/lines/seed/", { method: "POST" }),
+  getLineMessages: (lineName) =>
+    request(`/api/lines/${encodeURIComponent(lineName)}/messages/`),
   getCampaigns: () => request("/api/campaigns/"),
   createCampaign: (payload) =>
     request("/api/campaigns/", {

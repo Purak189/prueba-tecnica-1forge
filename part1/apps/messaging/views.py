@@ -14,7 +14,11 @@ from apps.messaging.models import Campaign, CampaignDelivery, Contact, WhatsAppL
 from apps.messaging.services.csv_importer import import_contacts_from_csv
 from apps.messaging.services.dispatcher import dispatch_campaign
 from apps.messaging.services.inbound_classifier import process_inbound_webhook
-from apps.messaging.services.metrics import build_campaign_metrics, get_lines_status
+from apps.messaging.services.metrics import (
+    build_campaign_metrics,
+    get_line_messages,
+    get_lines_status,
+)
 
 LIMA_TZ = ZoneInfo("America/Lima")
 
@@ -202,6 +206,15 @@ def campaign_metrics_view(request, campaign_id: int) -> JsonResponse:
 def lines_list_view(request) -> JsonResponse:
     """List all WhatsApp lines and their current operational state."""
     return JsonResponse({"lines": get_lines_status()}, status=200)
+
+
+@require_GET
+def line_messages_view(request, line_name: str) -> JsonResponse:
+    """Return recent outbound and inbound messages for a given WhatsApp line."""
+    line = WhatsAppLine.objects.filter(name=line_name).first()
+    if line is None:
+        return JsonResponse({"detail": "Line not found."}, status=404)
+    return JsonResponse(get_line_messages(line), status=200)
 
 
 @csrf_exempt
