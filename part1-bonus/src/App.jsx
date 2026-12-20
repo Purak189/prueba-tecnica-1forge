@@ -100,8 +100,10 @@ export default function App() {
       ]);
       const fetchedLines = linesRes.lines || [];
       setLines(fetchedLines);
-      if (fetchedLines.length > 0 && !fetchedLines.some((l) => l.name === simLine)) {
-        setSimLine(fetchedLines[0].name);
+      if (fetchedLines.length > 0) {
+        setSimLine((prev) =>
+          fetchedLines.some((l) => l.name === prev) ? prev : fetchedLines[0].name
+        );
       }
       const fetchedCampaigns = campsRes.campaigns || [];
       setCampaigns(fetchedCampaigns);
@@ -111,7 +113,7 @@ export default function App() {
     } catch (err) {
       setErrorMsg(err.message);
     }
-  }, [simLine]);
+  }, []);
 
   const loadMetrics = useCallback(async (campaignId) => {
     if (!campaignId) {
@@ -846,14 +848,19 @@ export default function App() {
               <label className="block text-xs font-medium text-slate-600 mb-1">
                 Línea receptora
               </label>
-              <input
-                type="text"
+              <select
                 value={simLine}
                 onChange={(e) => setSimLine(e.target.value)}
-                placeholder="Linea-01"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                 required
-              />
+              >
+                {lines.length === 0 && <option value="Linea-01">Linea-01</option>}
+                {lines.map((line) => (
+                  <option key={line.name} value={line.name}>
+                    {line.name} ({line.state})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
