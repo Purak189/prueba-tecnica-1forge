@@ -111,3 +111,20 @@ Para derivar automáticamente los leads clasificados como **`INTERESADO`** hacia
    - Si no hay asesores disponibles, el `LeadAssignment` permanece en estado `QUEUED` y se reintenta cuando un asesor libera un cupo o cambia su estado a disponible.
 4. **Notificación en tiempo real:**
    - Actualización del panel web mediante WebSockets (Django Channels) o polling ligero para alertar al asesor asignado con el contexto de la campaña origen.
+
+---
+
+## Parte 2 — Auditoría y Corrección Quirúrgica (`part2/`)
+
+En `part2/` se conserva intacto el archivo original con errores (`dispatch_buggy.py`) junto con su análisis detallado (`part2/BUGS.md`), la versión corregida quirúrgicamente (`part2/dispatch_fixed.py`) y la suite de regresión (`part2/test_dispatch.py`).
+
+### Cómo ejecutar los tests de la Parte 2
+- Contra la versión corregida (`dispatch_fixed.py`):
+  ```powershell
+  .\.venv\Scripts\pytest.exe part2/test_dispatch.py
+  ```
+- Contra la versión original con bugs (`dispatch_buggy.py`) para verificar la regresión:
+  ```powershell
+  $env:TARGET_MODULE="buggy"; .\.venv\Scripts\pytest.exe part2/test_dispatch.py
+  ```
+
