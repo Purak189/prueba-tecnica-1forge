@@ -1,5 +1,9 @@
 Django>=5.0,<6.0
+django-cors-headers>=4.4
 python-decouple>=3.8
 dj-database-url>=2.2
 tzdata>=2024.1
+pytest>=8.0
+pytest-django>=4.8
+pytest-cov>=5.0
 # psycopg[binary]>=3.2  # Descomentar en producción con PostgreSQL

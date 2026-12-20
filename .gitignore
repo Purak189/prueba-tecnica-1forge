@@ -27,3 +27,7 @@ media/
 htmlcov/
 .vscode/
 .idea/
+
+# Node / Frontend
+node_modules/
+part1-bonus/dist/
