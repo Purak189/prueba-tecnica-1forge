@@ -13,7 +13,11 @@ Desde la raíz del repositorio:
 ```bash
 docker compose up --build
 ```
-El contenedor ejecuta automáticamente `python manage.py migrate --noinput` y expone la API en `http://localhost:8000`:
+Esto levanta simultáneamente:
+- **Backend API (`part1/`):** `http://localhost:8000` (ejecuta `migrate` automáticamente)
+- **Mini-CRM Web (`part1-bonus/`):** `http://localhost:5173`
+
+Endpoints principales de la API:
 - **Health Check:** `GET http://localhost:8000/` (verifica conexión real a BD y retorna hora Lima)
 - **Campañas:** `GET /api/campaigns/` y `POST /api/campaigns/`
 - **Importar CSV:** `POST /api/contacts/import/` (`multipart/form-data` con `file` y `campaign_id` opcional)
@@ -21,6 +25,12 @@ El contenedor ejecuta automáticamente `python manage.py migrate --noinput` y ex
 - **Métricas por campaña:** `GET /campaigns/<id>/metrics`
 - **Pool de líneas:** `GET /api/lines/` y `POST /api/lines/seed/`
 - **Webhook entrante:** `POST /webhook/inbound`
+
+### Flujo de Demo en 4 pasos (Mini-CRM en `http://localhost:5173`)
+1. **Inicializar líneas:** Verifica el indicador verde de salud del backend en el header y haz clic en **"Inicializar líneas de prueba"** (`POST /api/lines/seed/`).
+2. **Crear campaña y cargar CSV:** Crea una campaña (máx. 180 caracteres), haz clic en **"Descargar CSV de ejemplo"** y súbelo con **"Subir CSV e Inscribir"** para ver importados, inscritos y descartados.
+3. **Ejecutar despacho:** Presiona **"Ejecutar ciclo de despacho"** para rotar líneas, visualizar KPIs (`Enviados`, `Pendientes`, `Fallidos` como `No LID for user`) y barras de uso diario.
+4. **Simular respuestas:** Usa el **Simulador de Webhook Entrante** con los botones rápidos (*"Sí, me interesa"*, *"Gracias por escribir, horario de oficina"*, *"STOP baja"*) y observa la clasificación y actualización automática de métricas.
 
 ### En local
 ```powershell

@@ -14,3 +14,14 @@ services:
       DAILY_MAX_PER_LINE: "20"
       MIN_INTERVAL_SECONDS: "900"
       TIME_ZONE: "America/Lima"
+
+  frontend:
+    build:
+      context: ./part1-bonus
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: "http://localhost:8000"
+    depends_on:
+      - web
